@@ -310,6 +310,7 @@
 "MSG_19": "The selected year was not available for",
 "MSG_20": "and",
 "MSG_21": "country",
+"NOT_AVAILABLE": "Not available",
 "MSG_22": "All diagram flows are empty for this combination of country, year and fuel.",
 "MSG_23": "WARNING",
 "MSG_24": "Warning",

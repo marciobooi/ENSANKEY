@@ -54,6 +54,9 @@ function initializeDB(codes, geoIn, yearIn) {
 	// optimized for memory allocation: using the array constructor
 	sankeyDB.value = new Array(arrayProduct(db.size)).fill(0);
 	sankeyDB.mask = new Array(arrayProduct(db.size)).fill(false);
+	// Eurostat observation flags per cell (same index as value) and their labels
+	sankeyDB.flags = {};
+	sankeyDB.flagLabels = {};
 
 	// initialize all labels with 'n/a' (except years)
 	for (var i = 0; i < geo.length; i++) {
@@ -132,12 +135,13 @@ function getCodes(indexIn) {
 }
 
 // set one data point in 'sankeyDB'
-function setValue(geo, flow, fuel, year, input, debug = false) {
+function setValue(geo, flow, fuel, year, input, debug = false, flags = []) {
 	const index = getIndex(geo, flow, fuel, year);
 	const isNumber = typeof input === "number";
 
 	sankeyDB.value[index] = isNumber ? input : 0;
 	sankeyDB.mask[index] = isNumber;
+	(sankeyDB.flags = sankeyDB.flags || {})[index] = [...flags];
 
 	if (debug) {
 		console.log(
@@ -150,10 +154,44 @@ function setValue(geo, flow, fuel, year, input, debug = false) {
 	return 0;
 }
 
+// a value summed from several cells carries the flags of all of them
+// ":" (not available) and "m" (data cannot exist) are kept only if every part is not available:
+// a total with a real value does not show them
+function unionFlags(...lists) {
+	const used = lists.filter(Boolean);
+	const flags = [...new Set(used.flat())];
+	return used.every((list) => list.includes(":")) ? flags : flags.filter((f) => f !== ":" && f !== "m");
+}
+
+function getFlags(geo, flow, fuel, year) {
+	if (!sankeyDB.flags) return []; // data stored without flags
+	return sankeyDB.flags[getIndex(geo, flow, fuel, year)] || [":"];
+}
+
+// flags behind getValueForCountries: all selected countries, both years while animating
+function getFlagsForCountries(geos, flow, fuel, year) {
+	return unionFlags(...geos.flatMap((geo) =>
+		[Math.floor(year), Math.ceil(year)].map((y) => getFlags(geo, flow, fuel, y))));
+}
+
+// flags of one cell of a dataset: its Eurostat status, plus ":" if it has no value
+function cellFlags(ds, coord) {
+	const cell = ds.Data(coord);
+	const flags = cell && cell.status ? [cell.status] : [];
+	if (!cell || typeof cell.value !== "number") flags.unshift(":");
+	return flags;
+}
+
+function storeFlagLabels(ds) {
+	const status = ds.extension && ds.extension.status;
+	Object.assign((sankeyDB.flagLabels = sankeyDB.flagLabels || {}), status && status.label);
+}
+
 // load all values from a given Eurobase query dataset
 function composeAndCacheGeoYear(eurobaseDs, flowCodes) {
 	const years = eurobaseDs.Dimension("time").id;
 	const geos = eurobaseDs.Dimension("geo").id;
+	storeFlagLabels(eurobaseDs);
 
 	// calculate Sankey flows for 3 type of fuels and loss:
 	years.forEach((year) => {
@@ -197,15 +235,17 @@ function computeAllFuels(geo, year, eurobaseDs, flowCodes=[]) {
 	elementaryFuels
 		.filter((fuel) => sankeyDB.dimension.fuel.index.hasOwnProperty(fuel)) // filter out fuels not in Sankey
 		.forEach((fuel) => {
+			let parts;
 			const operandValue = (operandList) => {
-				return computeOperandValue(operandList, eurobaseDs, fuel, year, geo); //prettier-ignore
+				return computeOperandValue(operandList, eurobaseDs, fuel, year, geo, parts); //prettier-ignore
 			};
 
 
 			filteredFlowKeys.forEach((flow) => {
+				parts = [];
 				const v = computeFlowValue(flow, operandValue);
 				const vClamped = applyFlowClampToZero(flow, v);
-				setValue(geo, flow, fuel, year, vClamped); //prettier-ignore
+				setValue(geo, flow, fuel, year, vClamped, false, unionFlags(...parts)); //prettier-ignore
 			});
 		});
 	//============================ 2 ad-hoc fuels =================================
@@ -227,16 +267,17 @@ function computeAllFuels(geo, year, eurobaseDs, flowCodes=[]) {
 	aggregateFuels.forEach((fuel) => {
 		const fuelList = getPrimaryCodeList(fuel, true);
 		flowsExcludingLosses.forEach((flow) => {
+			const parts = [];
 			const adhocValue = fuelList.reduce((acc, fuelAddends) => {
 				const operandValue = (operandList) => {
-					return computeOperandValue( operandList, eurobaseDs, fuelAddends, year, geo); //prettier-ignore
+					return computeOperandValue( operandList, eurobaseDs, fuelAddends, year, geo, parts); //prettier-ignore
 				};
 				const v = computeFlowValue(flow, operandValue); //Prettier-ignore
 				const vClamped = applyFlowClampToZero(flow, v);
 				return acc + vClamped
 			}, 0);
 
-			setValue(geo, flow, fuel, year, adhocValue);
+			setValue(geo, flow, fuel, year, adhocValue, false, unionFlags(...parts));
 		});
 	});
 	//==================================================================================================
@@ -258,9 +299,12 @@ function computeAllFuels(geo, year, eurobaseDs, flowCodes=[]) {
 		return result || 0;
 	}
 
-	function computeOperandValue(flowOperandList, eurobaseDs, fuel, year, geo) {
+	function computeOperandValue(flowOperandList, eurobaseDs, fuel, year, geo, parts) {
 		//prettier-ignore
 		return flowOperandList.reduce((acc, flowOperand) => {
+			parts.push(codesEurobase.nrg_bal_c.nrg_bal.includes(flowOperand)
+				? cellFlags(eurobaseDs, { nrg_bal: flowOperand, siec: fuel, time: year, geo: geo }) //prettier-ignore
+				: getFlags(geo, flowOperand, fuel, year));
 			const v = codesEurobase.nrg_bal_c.nrg_bal.includes(flowOperand)
 				? eurobaseDs.Data( { nrg_bal: flowOperand, siec: fuel, time: year, geo: geo }, false) //prettier-ignore
 				: getValue(geo, flowOperand, fuel, year);
@@ -290,12 +334,12 @@ function calculateLosses(geo, year) {
 	if (!flowsLosses) return;
 	const fuel = "TOTAL";
 	const get = (flow) => getValue(geo, flow, fuel, year);
-	const set = (flow, v) => setValue(geo, flow, fuel, year, v);
 	const imbalance = (input, output) => Math.max(get(input) - get(output), 0);
 
 	flowsLosses.forEach((loss) => {
 		const i = loss.substring(2);
-		set(loss, imbalance("F2" + i + "_1", "F2" + i + "_2"));
+		setValue(geo, loss, fuel, year, imbalance("F2" + i + "_1", "F2" + i + "_2"), false,
+			unionFlags(getFlags(geo, "F2" + i + "_1", fuel, year), getFlags(geo, "F2" + i + "_2", fuel, year)));
 	});
 }
 // End: computing flows
@@ -339,6 +383,17 @@ function hhqFuelValues(get) {
 	};
 }
 
+// nrg_d_hhq products behind each fuel of hhqFuelValues (for their flags)
+const hhqFuelSources = {
+	SFF_P1000: ["SFF_P1000_S2000"],
+	SFF_OTH: ["SFF_P1000_S2000"],
+	O4671XR5220B: ["O4671"],
+	PP_OTH: ["O4000", "O4671"],
+	O4699: ["O4000", "O4671", "O4630", "O4669"],
+	"G3000_C0350-370": ["G3000"],
+	TOTAL: ["SFF_P1000_S2000", "O4000", "G3000", "RA000", "H8000", "E7000"],
+};
+
 // write the nrg_d_hhq values into sankeyDB (converted from TJ to KTOE)
 // The end uses are reconciled with the Households flow of nrg_bal_c (F6_1_1_3_2): for each fuel they are
 // scaled so that their sum equals the value of the Households node. The two datasets differ slightly.
@@ -350,11 +405,13 @@ function composeHouseholds(ds, geoFilter, yearFilter) {
 	const years = yearFilter ? dsYears.filter((y) => yearFilter.includes(y)) : dsYears;
 	const hasUnit = ds.id.includes("unit");
 	const fuels = Object.keys(sankeyDB.dimension.fuel.index);
+	storeFlagLabels(ds);
 
 	geos.forEach((geo) => {
 		years.forEach((year) => {
 			// raw end-use values per flow and fuel
 			const raw = {};
+			const rawFlags = {};
 			hhqFlowCodes.forEach((flow) => {
 				const bal = flowFormulas[flow].operand1[0];
 				const get = (siec) => {
@@ -364,6 +421,11 @@ function composeHouseholds(ds, geoFilter, yearFilter) {
 					return typeof v === "number" ? Math.max(v, 0) * toKtoe : 0;
 				};
 				raw[flow] = hhqFuelValues(get);
+				rawFlags[flow] = (fuel) => unionFlags(...(hhqFuelSources[fuel] || [fuel]).map((siec) => {
+					const coord = { nrg_bal: bal, siec: siec, time: year, geo: geo };
+					if (hasUnit) coord.unit = codesEurobase.nrg_d_hhq.unit;
+					return cellFlags(ds, coord);
+				}));
 			});
 
 			fuels.forEach((fuel) => {
@@ -371,7 +433,8 @@ function composeHouseholds(ds, geoFilter, yearFilter) {
 				const households = sankeyDB.value[getIndex(geo, "F6_1_1_3_2", fuel, year)] || 0;
 				const scale = sum > 0 && households > 0 ? households / sum : 1;
 				hhqFlowCodes.forEach((flow) => {
-					setValue(geo, flow, fuel, year, (raw[flow][fuel] || 0) * scale);
+					setValue(geo, flow, fuel, year, (raw[flow][fuel] || 0) * scale, false,
+						unionFlags(rawFlags[flow](fuel), getFlags(geo, "F6_1_1_3_2", fuel, year)));
 				});
 			});
 		});

@@ -168,7 +168,7 @@ var sankeyToolsNameSpace = {
 			? 'https://www.facebook.com/sharer.php?t=Energy%20flow%20diagram&u=' + encodedUrl
 			: targetClassName.includes("feedback")
 			? "mailto:ESTAT-ENERGY@ec.europa.eu?subject=Energy%20flow%20diagram&body="
-			: "mailto:?subject=Circular%20economy%20flow%20diagrams&body=";			
+			: "mailto:ESTAT-ENERGY@ec.europa.eu?subject=Energy%20flow&body=";			
 
 		if (type === "click" || (type === "keydown" && event.key === "Enter")) {
 			window.open(
@@ -185,23 +185,8 @@ var sankeyToolsNameSpace = {
 	// reset zoom function
 	resetZoom: function () {
 		sankeyNameSpace.zoom.translate([dataNameSpace.reset.translateX,dataNameSpace.reset.translateY,]).scale(dataNameSpace.reset.scale);
-		//   this is for the whole display of the diagram
-		if (timelineNameSpace.isAutoplayLoaded) {
-			$.each(timeSeries, function (iyear, year) {
-				$("#zoom" + year * 100).attr(
-					"transform",
-					"translate(" +
-						sankeyNameSpace.zoom.translate() +
-						")scale(" +
-						sankeyNameSpace.zoom.scale() +
-						")"
-				);
-			});
-
-		} else {
-			$("#zoom").attr("transform","translate(" +sankeyNameSpace.zoom.translate() +")scale(" +sankeyNameSpace.zoom.scale() +")");
-			$("#tb-tutorial-btn").focus()
-		}
+		$("#zoom").attr("transform","translate(" +sankeyNameSpace.zoom.translate() +")scale(" +sankeyNameSpace.zoom.scale() +")");
+		$("#tb-tutorial-btn").focus()
 
 		dataNameSpace.setRefURL();
 	},
@@ -282,41 +267,6 @@ var sankeyToolsNameSpace = {
 				sankeyNameSpace.zoom.scale() +
 				")"
 		);
-
-		//Move frames when dragging diagram
-		var interFrame = 100 / dataNameSpace.nbFrames;
-		var totalFrame = timeSeries.length * dataNameSpace.nbFrames;
-		var interValue = 0;
-		// var loopframe = totalFrame - dataNameSpace.nbFrames + 1; // FIXME RHI
-		var loopframe = 1;
-
-		if (
-			document.getElementById(
-				"zoom" + timelineNameSpace.firstYearTimeLine * 100
-			)
-		) {
-			for (var i = 0; i < loopframe; i++) {
-				interValue = timelineNameSpace.firstYearTimeLine * 100 + interFrame * i;
-				interValue =
-					document.querySelector("#diagramYearInfo").textContent * 100;
-				document
-					.getElementById("zoom" + interValue)
-					.setAttribute(
-						"transform",
-						"translate(" +
-							REF.translateX +
-							"," +
-							REF.translateY +
-							")" +
-							"scale(" +
-							sankeyNameSpace.zoom.scale() +
-							")"
-					);
-			}
-
-			//stop animation
-			timelineNameSpace.stopAutoplayTimeline();
-		}
 	},
 
 	interpolateZoom: function (translate, scale) {

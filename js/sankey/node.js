@@ -50,6 +50,12 @@ sankeyNode.prototype.value = function () {
 	return Math.max(this.flowIn.value, this.flowOut.value)
 };
 
+// flags of the side (in or out) that gives the node its value
+sankeyNode.prototype.flags = function () {
+	const side = this.flowIn.value >= this.flowOut.value ? this.flowIn : this.flowOut;
+	return unionFlags(...side.flags);
+};
+
 sankeyNode.prototype.size = function () {
 	return Math.max(this.flowIn.size(), this.flowOut.size())
 };
@@ -117,7 +123,7 @@ nodeNameSpace = {
 
 		// add acccessibility to the sankey nodes
 		.attr("aria-label", function () {
-			return languageNameSpace.labels[n.code] + ", value: " + printNumber(n.value()) + " " + REF.unit;
+			return languageNameSpace.labels[n.code] + ", value: " + printNumber(n.value()) + " " + REF.unit + flagsAriaText(n.flags());
 		})
 		.attr("class", "node node_" + n.code)
 		.attr("font-stretch", "normal")
@@ -199,9 +205,12 @@ nodeNameSpace = {
 		}
 
 		function getLabelPosition() {
+			// depth of the arrow tip beyond the node box (same proportions as getNodeShapePath)
+			const tip = (size) => (size <= 25 ? 0.33 : 0.165) * size;
 			switch (n.labelPosition) {
 				case "B":
 					tyName += wy + lineHeight + gapLabelDiagram;
+					if (!n.vertical && n.code !== "N3") tyName += tip(wx);
 					tyValue = tyName + lineHeight + gapNameValue;
 					if (!labelboxNameSpace.titleOnly)
 						tyValue = tyName;
@@ -219,6 +228,7 @@ nodeNameSpace = {
 					break;
 				case "E_R":
 					txLabel += wx + gapLabelDiagram;
+					if (n.vertical && n.code !== "N3") txLabel += tip(wy);
 					tyName += n.thickness / 2;
 					tyValue = tyName + lineHeight + gapNameValue;
 					if (!labelboxNameSpace.titleOnly)
@@ -320,6 +330,7 @@ nodeNameSpace = {
 	  material: [n.name],
 	  value: [printNumber(n.value()) + " " + REF.unit],
 	  name: [n.name],
+	  flags: n.flags(),
 	};
   
 	svgPath.on("mousemove", handleTooltip);
@@ -332,7 +343,8 @@ nodeNameSpace = {
 		  d3.event,
 		  argsTooltip.value,
 		  argsTooltip.material,
-		  argsTooltip.name
+		  argsTooltip.name,
+		  argsTooltip.flags
 		)
 	  } 
 
@@ -457,3 +469,73 @@ nodeNameSpace = {
 function getNodeName(id) {
 	return languageNameSpace.labels[id];
 };
+
+// Labels go into one top layer with a white outline, so no node or flow is drawn over them,
+// then a label that still collides is nudged to the nearest free place.
+function arrangeLabels(zoomGroup) {
+	const root = zoomGroup.node ? zoomGroup.node() : zoomGroup;
+	const svgNS = "http://www.w3.org/2000/svg";
+	const layer = document.createElementNS(svgNS, "g");
+	const attributes = {
+		class: "label-layer", "aria-hidden": "true", "pointer-events": "none",
+		"paint-order": "stroke", stroke: "#fff", "stroke-width": "3", "stroke-linejoin": "round",
+	};
+	Object.entries(attributes).forEach(([name, value]) => layer.setAttribute(name, value));
+
+	const labels = [];
+	root.querySelectorAll("g.node").forEach((node) => {
+		node.querySelectorAll(":scope > text").forEach((text) => {
+			const holder = document.createElementNS(svgNS, "g");
+			["font-size", "style", "font-stretch"].forEach((name) => {
+				if (node.hasAttribute(name)) holder.setAttribute(name, node.getAttribute(name));
+			});
+			holder.appendChild(text);
+			layer.appendChild(holder);
+			labels.push(text);
+		});
+	});
+	root.appendChild(layer);
+
+	// what a label should not cover: node shapes, points along the wider flows, other labels
+	const rect = (b) => ({ x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height });
+	const area = (a, b) =>
+		Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) *
+		Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+	const shapes = [...root.querySelectorAll("g.node > path[id]")].map((p) => rect(p.getBBox()));
+	root.querySelectorAll("g.flow path").forEach((path) => {
+		const width = parseFloat(getComputedStyle(path).strokeWidth) || 0;
+		if (width < 4) return; // thin lines stay readable behind the outline
+		const length = path.getTotalLength();
+		const step = Math.max(width / 2, 4);
+		for (let d = 0; d <= length; d += step) {
+			const p = path.getPointAtLength(d);
+			shapes.push({ x1: p.x - width / 2, y1: p.y - width / 2, x2: p.x + width / 2, y2: p.y + width / 2 });
+		}
+	});
+
+	// offsets in label line heights / widths, nearest first
+	const offsets = [[0, 0]];
+	[0, -0.5, 0.5, -1, 1].forEach((x) =>
+		[0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2, -3, 3].forEach((y) => (x || y) && offsets.push([x, y])));
+	offsets.sort((a, b) => Math.hypot(a[0] * 3, a[1]) - Math.hypot(b[0] * 3, b[1]));
+
+	const placed = [];
+	labels.forEach((text) => {
+		const box = text.getBBox();
+		if (!box.width) return;
+		const line = parseFloat(getComputedStyle(text).fontSize) || 10;
+		let best;
+		for (const [ox, oy] of offsets) {
+			const dx = ox * box.width / 2, dy = oy * line;
+			const r = rect({ x: box.x + dx, y: box.y + dy, width: box.width, height: box.height });
+			// covering another label is far worse than covering a shape
+			const cost = placed.reduce((sum, other) => sum + 20 * area(r, other), 0) +
+				shapes.reduce((sum, other) => Math.max(sum, area(r, other)), 0);
+			const score = cost + 0.5 * Math.hypot(dx, dy);
+			if (!best || score < best.score) best = { score, cost, dx, dy, r };
+			if (cost === 0) break;
+		}
+		if (best.dx || best.dy) text.setAttribute("transform", `translate(${best.dx},${best.dy})`);
+		placed.push(best.r);
+	});
+}

@@ -233,8 +233,38 @@ chartExporting = {
   },
 };
 
+// Eurostat flags in the displayed data table: codes next to the values, footnote under the table
+function addTableFlags(chart, container) {
+  const table = container.querySelector("table");
+  if (!table) return;
+  container.querySelectorAll(".flag-footnote").forEach((note) => note.remove());
+  const text = (cell) => cell.textContent.trim();
+  const columns = [...table.querySelectorAll("thead tr:last-child th")].slice(1)
+    .map((th) => chart.series.find((series) => series.name === text(th)));
+  const shown = [];
+  table.querySelectorAll("tbody tr").forEach((row) => {
+    const key = text(row.cells[0]);
+    columns.forEach((series, i) => {
+      const cell = row.cells[i + 1];
+      const point = series && series.points.find((p) => String(p.name) === key || String(p.category) === key);
+      if (!cell || !point) return;
+      const flags = (point.custom && point.custom.flags) ||
+        (series.options.custom && series.options.custom.flags[point.index]) || [];
+      if (!flags.length) return;
+      cell.textContent = flagValue(text(cell), flags);
+      shown.push(flags);
+    });
+  });
+  const note = flagFootnoteHtml(shown, table.offsetWidth || 600);
+  if (note) table.insertAdjacentHTML("afterend", `<div class="flag-footnote">${note}</div>`);
+}
+
 $(function () {
   (function (H) {
+      // runs every time Highcharts renders the data table of a chart
+      H.addEvent(H.Chart, "afterViewData", function () {
+        if (this.dataTableDiv) addTableFlags(this, this.dataTableDiv);
+      });
       H.wrap(H.Chart.prototype, 'getCSV', function (proceed, useLocalDecimalPoint) {
           // Run the original proceed method
           result = proceed.apply(this, Array.prototype.slice.call(arguments, 1));

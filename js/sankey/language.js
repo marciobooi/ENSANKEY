@@ -21,11 +21,6 @@ var languageNameSpace = {
 		$.ajax({
 			url: 'data/labels_'+language+'.json',
 			type: "GET",
-			//contentType: "application/json; charset=ISO-8859-1",
-			//important for encoding character with accent
-			beforeSend: function(jqXHR) {
-				jqXHR.overrideMimeType('text/html;charset=iso-8859-1');
-			},
 			dataType: "json",
 			async: false,
 			success: function (data) {
@@ -43,11 +38,6 @@ var languageNameSpace = {
 		$.ajax({
 			url: 'data/tutorial_'+language+'.json',
 			type: "GET",
-			//contentType: "application/json; charset=ISO-8859-1",
-			//important for encoding character with accent
-			beforeSend: function(jqXHR) {
-				jqXHR.overrideMimeType('text/html;charset=iso-8859-1');
-			},
 			dataType: "json",
 			async: false,
 			success: function (data) {

@@ -42,6 +42,7 @@ var nsTimeChart = {
 						return acc + getValue(geo, flow, fuel, year, unit);
 					}, 0);
 					series[flow][year] = value;
+					((series.flags ||= {})[flow] ||= {})[year] = unionFlags(...geos.map((geo) => getFlags(geo, flow, fuel, year)));
 				});
 			});
 
@@ -62,6 +63,9 @@ var nsTimeChart = {
 						return acc + getFuelValueFromFlows(geo, fuel, year);
 					}, 0);
 					series[fuel][year] = value;
+					const flows = trend.startsWith("in") ? node.nodeIn : node.nodeOut;
+					((series.flags ||= {})[fuel] ||= {})[year] = unionFlags(...geos.flatMap((geo) =>
+						flows.map((n) => getFlags(geo, n[2], fuel, year))));
 				});
 		
 			});
@@ -69,7 +73,7 @@ var nsTimeChart = {
 			return series;
 
 			function getFuelValueFromFlows(geo, fuel, year) {
-				const flows = node.nodeIn.length > 0 ? node.nodeIn : node.nodeOut;
+				const flows = trend.startsWith("in") ? node.nodeIn : node.nodeOut;
 				const flowCodes = flows.map((n) => n[2]);
 				return flowCodes.reduce((acc, flow) => {
 					const flowValue = getValue(geo, flow, fuel, year, unit);
@@ -87,7 +91,7 @@ var nsTimeChart = {
 	chartSeriesAligned: function (cs, trend) {
 		const series = [];
 		Object.entries(cs)
-			.filter(([, cat]) => Object.values(cat).some((v) => v !== 0))
+			.filter(([key, cat]) => key !== "flags" && Object.values(cat).some((v) => v !== 0))
 			.forEach(([dim, cat]) => {
 				// dim is a fuel code or a flow code
 				// iterate categories (ie. x-axis, eg. time, geo )
@@ -99,6 +103,8 @@ var nsTimeChart = {
 					}, []);
 
         let seriesObj = { name: cat.seriesName, data: seriesData };
+				// flags per year, same order as the data
+				seriesObj.custom = { flags: Object.keys(cat).filter((k) => k !== "seriesName").map((year) => cs.flags[dim][year]) };
 
 				if (trend.substring(trend.length - 4) !== "Flow")
 					seriesObj.color = fuelColors[dim];
@@ -232,12 +238,15 @@ function drawTimeChart(idNode, xAxisCategories, chartSeriesAligned) {
 						REF.unit === "G_T" || REF.unit === "T_HAB" ? 2 : 0,
 					tblWidth = 310;
 				let html = "";
+				const shownFlags = [];
 
 				this.points.forEach(function (point) {
 					const color = point.series.color,
 						value = Highcharts.numberFormat(point.y, decimalPlaces, ".", " "),
 						category = point.series.name,
-						title = point.key;
+						title = point.key,
+						flags = point.series.options.custom.flags[point.point.index] || [];
+					shownFlags.push(flags);
 					if (html === "") {
 						html = `<table style="white-space:nowrap;width:${tblWidth}px">
 								<tr> <td> <span style="font-size: 12px; font-weight: bolder;">${title}</span>
@@ -249,10 +258,10 @@ function drawTimeChart(idNode, xAxisCategories, chartSeriesAligned) {
 							<svg width="10" height="10" style=" vertical-align: baseline;">
 								<circle cx="5" cy="5" r="5" fill="${color}" /> </svg>
 							<span style="font-size: .875rem;">${category}</span>
-							<span style="float: right; font-size: .875rem">${value}</span>`;
+							<span style="float: right; font-size: .875rem">${flagValue(value, flags)}</span>`;
 				});
 
-				html += `</table>`;
+				html += `</table>` + flagFootnoteHtml(shownFlags, tblWidth);
 				return html;
 			},
 			backgroundColor: "#FFFFFF",

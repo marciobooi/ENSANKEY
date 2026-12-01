@@ -125,18 +125,6 @@ var sankeyNameSpace = {
 			languageNameSpace.labels[`${REF.unit}`];
 	},
 
-	setId: function () {
-		containerId = sankeyNameSpace.year.toFixed(2).toString().replace(".", "");
-		containerId = containerId.substring(0, 4) + "00";
-	},
-
-	setFrame: function () {
-		const div = document.createElement("div");
-		div.id = `diagramContainer${containerId}`;
-		div.style.display = "none";
-		document.getElementById("allContainer").appendChild(div);
-	},
-
 	sankeyContainer: function (containerId) {
 		return d3
 			.select("#diagramContainer" + containerId)
@@ -229,35 +217,27 @@ var sankeyNameSpace = {
 		// adapt to screen resolution
 		sankeyNameSpace.adaptToScreen(dataNameSpace.isLargeRes);
 
-		if (timelineNameSpace.isAutoplayStarted) {
-			//function to build the diagram animation
-			requestAnimationFrame(() => {
-				this.setId();
-				//create interpolated frames
-				this.setFrame();
-				sankeyNameSpace.svgSankey = this.sankeyContainer(containerId);
-				this.setDiagramViewBox(containerId);
-				this.setDiagramTranslate(containerId, sankeyNameSpace.svgSize);
-				// time line and diagram itself
-				sankeyNameSpace.drawAnimationDiagram();
-			});
-		} else {
-			containerId = "";
-			sankeyNameSpace.svgSankey = this.sankeyContainer(containerId);
-			// time line and diagram itself
-			timelineNameSpace.constructTimeline();
-			sankeyNameSpace.drawDiagram();
-			this.getDiagramViewBox(containerId);
-			this.setDiagramViewBox(containerId);
-			this.setDiagramTranslate(containerId, sankeyNameSpace.svgSize);
-		}
+		containerId = "";
+		sankeyNameSpace.svgSankey = this.sankeyContainer(containerId);
+		// time line and diagram itself
+		timelineNameSpace.constructTimeline();
+		sankeyNameSpace.drawDiagram();
+		this.getDiagramViewBox(containerId);
+		this.setDiagramViewBox(containerId);
+		this.setDiagramTranslate(containerId, sankeyNameSpace.svgSize);
+		this.fitDiagramHeight();
+		$(window).off("resize.fitDiagram").on("resize.fitDiagram", () => this.fitDiagramHeight());
 	},
 
-	drawAnimationDiagram: function () {
-		$("#loader").show();
-		$("#progress").html(languageNameSpace.labels["MSG_18"]+": "+ Math.floor((sankeyNameSpace.year.toFixed(2)-Number(timeSeries[0]))/(timeSeries.length-1)*100)+"%");
-		REF.year = sankeyNameSpace.year.toFixed(2).toString();
-		sankeyNameSpace.drawDiagramFromSankeyDB();
+	// the diagram takes all the height between the toolbar and the timeline
+	fitDiagramHeight: function () {
+		const svg = document.getElementById("svg-container");
+		const timeline = document.getElementById("timeLineComponent");
+		if (!svg || !timeline) return;
+		const top = svg.getBoundingClientRect().top + window.scrollY;
+		const bottom = timeline.getBoundingClientRect().top;
+		// very low windows keep a usable size (the page scrolls)
+		svg.style.height = `${Math.max(bottom - top, 300)}px`;
 	},
 
 	// Ajax wrapper for Eurobase query
@@ -458,19 +438,7 @@ var sankeyNameSpace = {
 			};
 		if (sd_nodes.length && !timelineNameSpace.isAutoplayStarted) messageboxNameSpace.warningBox(sd_nodes, sd_values);
 
-		if(timelineNameSpace.isAutoplayStarted) {
-			if(sankeyNameSpace.year.toFixed(2) < timeSeries.last()) {
-				$("#diagramContainer"+containerId).hide();
-				sankeyNameSpace.year += (1 / dataNameSpace.nbFrames);
-				sankeyNameSpace.buildSankey();
-			} else {
-				$("#loader").hide();
-				$("#diagramContainer").hide();
-				timelineNameSpace.startAutoplayTimeline();
-			}
-		} else {
-			$("#loader").hide();
-		}
+		$("#loader").hide();
 		$(".cck-content-content > p").html(languageNameSpace.labels["COOKIETEXT"]);
 				$(".cck-actions > a:nth-child(1)").text(languageNameSpace.labels["COOKIECOMPLETEacceptAll"]);
 				$(".cck-actions > a:nth-child(2)").text(languageNameSpace.labels["COOKIECOMPLETEonlyTechnical"]);
@@ -492,88 +460,6 @@ var sankeyNameSpace = {
 
 		//t.dump("inside after query");
 	},
-
-	// Animation SVG canvas
-		drawAnimationDiagramFromSankeyDB: function () {
-
-			//var t = new speedTest();
-
-			// clear canvas
-			sankeyNameSpace.svgSankey.selectAll("g").remove();
-
-			// calculate global flow scale: Max(N1.value, N6.value)
-			flowScaleMax = getFlowScaleMax(timeSeries);
-
-			var weightFunction = 1;
-			var isDragging = false;
-			flowScale = d3.scale.linear()
-				.domain([0., flowScaleMax])
-				.range([0., 0.2 * weightFunction * imgHeight]);
-
-			// readjust canvas size
-			// $("#svg-container"+containerId)
-			// 	.attr("version", 1.1)
-			// 	.attr("xmlns", "http://www.w3.org/2000/svg")
-			// 	.attr("width", imgWidth)
-			// 	.attr("height", imgHeight);
-
-			//add a draggable zone for the whole diagram
-			$("#draggable-zone").remove();
-			sankeyNameSpace.svgSankey.append("rect")
-				.attr("id","draggable-zone"+containerId)
-				.attr("fill", "none")
-				.attr("pointer-events","all")
-				.attr("width", imgWidth) //"100%"
-				.attr("height", imgHeight) //"100%"
-				.on("mousedown", function () {
-					$(window).mousemove(function () {
-						isDragging = true;
-						$('rect').css({'cursor' : 'move'});
-						$(window).unbind("mousemove");
-					});
-				})
-				.on("mouseup", function () {
-					isDragging = false;
-					$('rect').css({'cursor' : ''});
-					$(window).unbind("mousemove");
-				});
-
-			//t.log("before draw");
-
-			// draw the actual diagram
-			sankeyNameSpace.drawCommonPartDiagram();
-
-			// draw statistical difference warning if needed
-			var sd = {}, sd_nodes = [], sd_values = [];
-
-			var F1 = new Flow("N1").value;
-			var F6 = new Flow("N6").value;
-			sd.N1in = (dataNameSpace.isAllSourcesDisaggregated) ? F1_4.value / F1 : 0;
-			sd.N6in = (sd.N1in < 1) ? 0 : F1_4.value / F6;
-			sd.N6out = (dataNameSpace.isAfterTransformationDisaggregated) ? F6_8.value / F6 : 0;
-			sd.N1out = (sd.N6out < 1) ? 0 : F6_8.value / F1;
-			for (n in sd)
-				if (sd[n] > dataNameSpace.energyWarningThreshold && sd[n] < 1) {
-					sd_nodes.push(n.substring(0, 2));
-					sd_values.push(sd[n]);
-				};
-			if (sd_nodes.length && !timelineNameSpace.isAutoplayStarted) messageboxNameSpace.warningBox(sd_nodes, sd_values);
-
-			//t.log("end drawAnimationDiagramFromSankeyDB");
-
-			if(sankeyNameSpace.year.toFixed(2) < timeSeries.last()) {
-				$("#diagramContainer"+containerId).hide();
-				sankeyNameSpace.year += (1 / dataNameSpace.nbFrames);
-				sankeyNameSpace.buildSankey();
-			} else {
-				$("#loader").hide();
-				$("#diagramContainer").hide();
-				timelineNameSpace.startAutoplayTimeline();
-			}
-
-			//t.dump("inside drawAnimationDiagramFromSankeyDB");
-		},
-
 
 	//draw the common part of the diagram
 	drawCommonPartDiagram: function () {
@@ -641,6 +527,8 @@ var sankeyNameSpace = {
 			var relDiff = n.checkEnergyConservation();
 			if (relDiff) nodeNameSpace.warningNodes.push([n.name, relDiff]);
 		};
+
+		arrangeLabels(sankeyNameSpace.svgSankey);
 
 		//t.log("after drawing all nodes");
 

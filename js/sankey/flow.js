@@ -8,6 +8,7 @@ var Flow = function (code) {
 	this.length = 0;
 	this.fuels = [];
 	this.values = [];
+	this.flags = []; // Eurostat flags, one list per fuel
 	this.colors = [];
 	this.isTiny = true;
 
@@ -19,6 +20,7 @@ var Flow = function (code) {
 		this.fuels = [fuelLossesLabel];
 		this.values = (REF.fuels == "total" || REF.fuels == "TOTAL") ? [getValueForCountries(REF.geos.split(','), code, "TOTAL", REF.year, REF.unit)] : [0];
 		this.colors = [fuelColorLosses];
+		this.flags = [getFlagsForCountries(REF.geos.split(','), code, "TOTAL", REF.year)];
 	} else {
 		if (Object.keys(sankeyDB.dimension.flow.index).indexOf(code) < 0) return;
 		this.fuels = trimFuelLabels(REF.fuels, REF.flowDisagg);
@@ -28,6 +30,7 @@ var Flow = function (code) {
 			values.push(getValueForCountries(REF.geos.split(','), code, fuel, REF.year, REF.unit));
 		});
 		this.values = values;
+		this.flags = fuelMap(REF.fuels, REF.flowDisagg).map((fuel) => getFlagsForCountries(REF.geos.split(','), code, fuel, REF.year));
 		this.colors = trimFuels(fuelColors, REF.fuels, REF.flowDisagg);
 
 		// set all fuel colors except one to background color in highlight mode
@@ -56,6 +59,7 @@ Flow.prototype.copy = function (f, code) {
 	this.length = f.length;
 	this.fuels = f.fuels;
 	this.values = f.values;
+	this.flags = (f.flags || []).slice();
 	this.colors = f.colors;
 	this.isTiny = f.isTiny;
 	return this;
@@ -82,10 +86,12 @@ Flow.prototype.plus = function (flow) {
 		if (j < 0) {
 			this.fuels.push(fuelName);
 			this.values.push(fuelValue);
+			this.flags[this.values.length - 1] = unionFlags(flow.flags[i]);
 			this.colors.push(fuelColor);
 			this.length += 1;
 		} else {
 			this.values[j] += fuelValue;
+			this.flags[j] = unionFlags(this.flags[j], flow.flags[i]);
 		};
 	};
 	this.isTiny = this.isTooSmall();
@@ -111,6 +117,7 @@ subtractFlows = function (flow1, flow2) {
 			error("subtractFlows: trying to subtract from a non-existent fuel " + flow2.fuels[i]);
 		} else {
 			flow1.values[j] = Math.max(flow1.values[j] - flow2.values[i], 0);
+			flow1.flags[j] = unionFlags(flow1.flags[j], flow2.flags[i]);
 		};
 	};
 	flow1.isTiny = flow1.isTooSmall();
@@ -152,7 +159,7 @@ flowNameSpace = {
       // add acccessibility to the sankey flows
       .attr("aria-label", function (Flow) {
         const flowDescription = `${languageNameSpace.labels['FROM']} ${sourceNode.name} ${languageNameSpace.labels['TO']} ${targetNode.name}
-         ${languageNameSpace.labels[fuelCode.toString()]}: ${printNumber(allFuels.values[i])}`;
+         ${languageNameSpace.labels[fuelCode.toString()]}: ${printNumber(allFuels.values[i])}${flagsAriaText(allFuels.flags[i])}`;
 
 				return flowDescription
 			})
@@ -250,6 +257,7 @@ const svgPath = document.getElementById(flowPathId),
 	source : languageNameSpace.labels[sourceNode.code.toString()],
 	target : languageNameSpace.labels[targetNode.code.toString()],
 	color: allFuels.colors[i],
+	flags: allFuels.flags[i],
   };
 
   svgPath.addEventListener("mousemove", handleTooltip);
@@ -264,7 +272,8 @@ const svgPath = document.getElementById(flowPathId),
 		argsTooltip.material,
 		argsTooltip.source,
 		argsTooltip.target,
-		argsTooltip.color
+		argsTooltip.color,
+		argsTooltip.flags
 	  );
 	} 
 

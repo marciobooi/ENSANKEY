@@ -32,7 +32,7 @@ var nsPieChart = {
 			const flow = node.flowIn.value > node.flowOut.value ? node.flowIn : node.flowOut;
 			const series = [];
 			for (let i = 0; i < flow.values.length; i++) {
-				series.push([flow.fuels[i], flow.values[i], flow.colors[i]]);
+				series.push([flow.fuels[i], flow.values[i], flow.colors[i], flow.flags[i]]);
 			}
 			return series;
 		}
@@ -46,11 +46,17 @@ var nsPieChart = {
   */
 	chartSeriesAligned: function (csRaw, trend) {
 		const series = [];
+		// flows: csRaw rows are [node, value, flow code]; fuels: flags of the node's own flow
+		const pieFlags = (i) => trend.substring(trend.length - 4) === "Flow"
+			? unionFlags(...fuelMap(REF.fuels, REF.flowDisagg).map((fuel) =>
+				getFlagsForCountries(REF.geos.split(","), csRaw[i][2], fuel, REF.year)))
+			: csRaw[i][3];
 		
 		for (i = 0; i < csRaw.length; i++) {
 			let seriesObj = {
 				name: csRaw[i][0],
 				y: csRaw[i][1],
+				custom: { flags: pieFlags(i) },
 			};
 			if (trend.substring(trend.length - 4) !== "Flow") {
 				seriesObj.color = csRaw[i][2];
@@ -163,7 +169,11 @@ function drawPieChart(node, trend, chartSeriesAligned) {
 		navigation: chartInitOptions.navigation,
 		tooltip: {
 			useHTML: true,
-			pointFormat: "{point.percentage:.1f}%</b><br> "+ languageNameSpace.labels['VAL'] +" {point.y:,.2f}",			
+			pointFormatter: function () {
+				const flags = (this.custom && this.custom.flags) || [];
+				return `${Highcharts.numberFormat(this.percentage, 1)}%</b><br> ${languageNameSpace.labels['VAL']} ${flagValue(Highcharts.numberFormat(this.y, 2), flags)}` +
+					flagFootnoteHtml([flags], 220);
+			},
 			backgroundColor: "#FFFFFF",
 		},
 		// accessibility: {

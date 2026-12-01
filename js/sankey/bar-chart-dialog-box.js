@@ -43,6 +43,7 @@ var nsBarChart = {
 
 		const year = REF.year;
 		const unit = REF.unit;
+		const flowCodes_ = (trend.startsWith("in") ? node.nodeIn : node.nodeOut).map((n) => n[2]);
 
 		return isFlowSeries
 			? makeSeries(makeFlowSeries)
@@ -51,7 +52,7 @@ var nsBarChart = {
 		function makeSeries(seriesBuilder) {
 			const series = { rank: {} };
 			const fuel = "TOTAL";
-			const flows = trend === "inFlow" ? node.nodeIn : node.nodeOut;
+			const flows = trend.startsWith("in") ? node.nodeIn : node.nodeOut;
 			const flowCodes = flows.map((n) => n[2]);
 
 			seriesBuilder(series, flowCodes, fuel);
@@ -60,7 +61,7 @@ var nsBarChart = {
 		}
 
 		function makeFlowSeries(series, flowCodes, fuel) {
-			const flows = trend === "inFlow" ? node.nodeIn : node.nodeOut;
+			const flows = trend.startsWith("in") ? node.nodeIn : node.nodeOut;
 
 			flowCodes.forEach((flow, idx) => {
 				series[flow] = { seriesName: flows[idx][0] };
@@ -108,6 +109,11 @@ var nsBarChart = {
 
 		function updateSeriesBasedOnOrder(series, key, geo, value) {
 			series[key][geo] = value;
+			const geos = geo === "CHARTS_CTRY_AGRR" ? currentGeos : [geo];
+			// key is a flow code (flow series) or a fuel code summed over the flows
+			const isFlow = flowCodes_.includes(key);
+			((series.flags ||= {})[key] ||= {})[geo] = unionFlags(...geos.flatMap((g) =>
+				(isFlow ? [key] : flowCodes_).map((flow) => getFlags(g, flow, isFlow ? "TOTAL" : key, year))));
 			series.rank[geo] ||= 0;
 
 			switch (order) {
@@ -147,13 +153,13 @@ var nsBarChart = {
 	chartSeriesAligned: function (cs, isFlowSeries) {
 		const series = [];
 		Object.entries(cs)
-			.filter(([key]) => key !== "rank")
+			.filter(([key]) => key !== "rank" && key !== "flags")
 			.forEach(([dim, cat]) => {
 				const seriesData = Object.entries(cat)
 					.filter(([g]) => g !== "seriesName")
 					.map(([g, v]) => ({
 						name: languageNameSpace.labels[g], // x-axis label
-						custom: { rank: cs.rank[g] },
+						custom: { rank: cs.rank[g], flags: cs.flags[dim][g] },
 						y: decimalPlaces3(v),
 					}));
 
@@ -269,12 +275,15 @@ function drawBarChart(idNode, trend, chartSeriesAligned) {
 						REF.unit === "G_T" || REF.unit === "T_HAB" ? 2 : 0,
 					tblWidth = 380;
 				let html = "";
+				const shownFlags = [];
 
 				this.points.forEach(function (point) {
 					const color = point.series.color,
 						value = Highcharts.numberFormat(point.y, decimalPlaces, ".", " "),
 						category = point.series.name,
-						title = point.key;
+						title = point.key,
+						flags = point.point.custom.flags || [];
+					shownFlags.push(flags);
 					if (html === "") {
 						html = `<table style="white-space:normal;width:${tblWidth}px">
 								<tr> <td> <span style="font-size: 12px; font-weight: bolder;">${title}</span>
@@ -286,10 +295,10 @@ function drawBarChart(idNode, trend, chartSeriesAligned) {
 							<svg width="10" height="10" style=" vertical-align: baseline;">
 								<circle cx="5" cy="5" r="5" fill="${color}" /> </svg>
 							<span style="font-size: .875rem;">${category}</span>
-							<span style="float: right; font-size: .875rem">${value}</span>`;
+							<span style="float: right; font-size: .875rem">${flagValue(value, flags)}</span>`;
 				});
 
-				html += `</table>`;
+				html += `</table>` + flagFootnoteHtml(shownFlags, tblWidth);
 				return html;
 			},
 			backgroundColor: "#FFFFFF",

@@ -7,6 +7,7 @@ var timelineNameSpace = {
     isAutoplayLoaded: false,
     isAutoplayStopped: false,
     animationYear: 0,
+    timer: null,
 
     getFirstAndLastYears: function () {
         this.firstYearTimeLine = parseInt(timeSeries[0]);
@@ -88,73 +89,51 @@ var timelineNameSpace = {
         sankeyNameSpace.drawDiagramFromSankeyDB(year);
     },
 
+    // Play redraws the one diagram for every step: zoom, pan and listeners stay as they are
     startAutoplayTimeline: function () {
         this.isAutoplayLoaded = true;
         this.isAutoplayStarted = true;
         this.isAutoplayStopped = false;
         this.updateAutoplayButton();
 
-        $("#diagramYearInfo").fadeIn(1000);
+        const last = Number(timeSeries[timeSeries.length - 1]);
+        let year = this.animationYear == 0 || this.animationYear >= last
+            ? Number(timeSeries[0])
+            : this.animationYear;
 
-        let year;
-        if (this.animationYear == 0 || this.animationYear == timeSeries[timeSeries.length - 1]) {
-            year = Number(timeSeries[0]);
-        } else {
-            year = this.animationYear;
-        }
-        REF.year = year;
+        $("#diagramYearInfo").html(year).fadeIn(1000);
 
-        const func = () => {
-            let curYear = year.toFixed(2).toString().replace(".", "");
-            let preYear = curYear - 100;
-            $("#diagramContainer" + preYear).hide();
-            $("#diagramContainer" + curYear).show().attr("class", "current-diagram year-diagram").css({ "margin-left": 0, "margin-top": 0 });
-
-            setTimeout(() => {
-                $("#diagramContainer" + curYear).removeClass("current-diagram");
-            }, 800);
-
-            if (year.toFixed(2) % 1 == 0) {
-                let labelYear = Math.floor(year.toFixed(2));
-                this.animationYear = labelYear;
-                $("#diagramYearInfo").html(labelYear);
-                $("#" + labelYear).trigger("click");
-
-                // Update the slider and year display button
-                $("#timeline-slider").slider("value", labelYear);
-                $("#sliderTimePeriod span").text(labelYear);
-                timelineNameSpace.updateFillingLine();
+        const step = () => {
+            if (year % 1 === 0) {
+                this.animationYear = year;
+                $("#diagramYearInfo").html(year);
+                $("#" + year).trigger("click");
+                $("#timeline-slider").slider("value", year);
+                $("#sliderTimePeriod span").text(year);
+                this.updateFillingLine();
+                this.updateTitleYear(year);
             }
+            // half years are interpolated between the two years
+            REF.year = year % 1 === 0 ? String(year) : year.toFixed(2);
+            sankeyNameSpace.drawDiagramFromSankeyDB();
 
-            if ((year.toFixed(2) <= timeSeries[timeSeries.length - 1] && this.isAutoplayStarted) || (year.toFixed(2) % 1 != 0 && !this.isAutoplayStarted)) {
-                timer = setTimeout(func, dataNameSpace.freqFrames * 4);
-                year += 1 / dataNameSpace.nbFrames;
-                $("#autoplay-stop").focus();
-            } else {
+            if (year >= last) {
                 this.stopAutoplayTimeline();
                 $("#autoplay-start").focus();
+                return;
             }
-        }
+            year = Number((year + 1 / dataNameSpace.nbFrames).toFixed(2));
+            this.timer = setTimeout(step, dataNameSpace.freqFrames * 4);
+        };
 
-        let timer = setTimeout(func, dataNameSpace.freqFrames * 4);
+        this.timer = setTimeout(step, dataNameSpace.freqFrames * 4);
     },
 
+    // stop on the last whole year shown, so diagram, slider, title and URL agree
     stopAutoplayTimeline: function () {
-        this.isAutoplayStarted = false;
-        this.isAutoplayStopped = true;
-        this.updateAutoplayButton();
-        $("#diagramYearInfo").fadeOut(1000);
-		var targ = document.querySelectorAll('[id^="diagramContainer"');
-		targ.forEach(function (element) {
-			element.classList.add("year-diagram");
-		});
-		this.resetAutoplayTimeline();
-
-		let el = $("span.sankey-category.geo");
-				let subTitle = el.text();
-				subTitle = subTitle.replace(/\d{4}/g, "");
-				subTitle += " " + REF.year;
-				el.text(subTitle);               
+        if (!this.isAutoplayStarted) return;
+        this.resetAutoplayTimeline();
+        sankeyNameSpace.drawDiagramFromSankeyDB();
     },
 
     updateAutoplayButton: function () {
@@ -202,34 +181,30 @@ var timelineNameSpace = {
         });
     },
 
+	updateTitleYear: function (year) {
+		const el = $("span.sankey-category.geo");
+		el.text(el.text().replace(/\s*\d{4}\s*$/, "") + " " + year);
+	},
+
+	// end the animation without drawing (callers that change the diagram redraw it themselves)
 	resetAutoplayTimeline: function () {
-		timelineNameSpace.isAutoplayStarted = false;
-		timelineNameSpace.isAutoplayLoaded = false;
-		timeSeriesNeeded = false;
+		clearTimeout(this.timer);
+		this.isAutoplayStarted = false;
+		this.isAutoplayLoaded = false;
+		this.isAutoplayStopped = true;
+		this.updateAutoplayButton();
+		$("#diagramYearInfo").fadeOut(1000);
 
-		$("#svg-container").remove();
-		$("div[id^='diagramContainer1']").remove();
-		$("div[id^='diagramContainer2']").remove();
-		$("#diagramContainer").show();
-
-		//sankeyNameSpace.drawDiagram();
-		sankeyNameSpace.buildSankey();
+		if (this.animationYear) {
+			REF.year = String(this.animationYear);
+			$("#timeline-slider").slider("value", this.animationYear);
+			$("#sliderTimePeriod span").text(this.animationYear);
+			this.updateFillingLine();
+			this.updateTitleYear(this.animationYear);
+		}
 	},
 
     initAutoplayTimeline: function () {
-        $("#diagramContainer").hide();
-        $("#diagramYearInfo").hide();
-        sankeyNameSpace.year = Number(timeSeries[0]);
-
-        if (document.getElementById("diagramContainer" + timeSeries[timeSeries.length - 1] * 100) !== null) {
-            $("#diagramContainer" + timeSeries[timeSeries.length - 1] * 100).hide();
-            this.startAutoplayTimeline();
-        } else {
-            this.isAutoplayStarted = true;
-            this.isAutoplayLoaded = true;
-            timeSeriesNeeded = true;
-            sankeyNameSpace.buildSankey();
-        }
+        this.startAutoplayTimeline();
     }
 };
-

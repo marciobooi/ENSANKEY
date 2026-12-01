@@ -588,7 +588,30 @@ function tooltipSetPosition(e) {
 	tooltip.style.left = tooltipX + "px";
 	tooltip.style.top = tooltipY + "px";
   }
-  function tooltipContent(title, values, materials, colors) {
+  // "(e) estimated" etc. with the labels of the database
+function flagFootnotes(flags = []) {
+	const labels = sankeyDB.flagLabels || {};
+	return flags.map((f) =>
+		f === ":"
+			? `: ${languageNameSpace.labels["NOT_AVAILABLE"]}`
+			: `(${f}) ${labels[f] || [...f].map((c) => labels[c] || c).join(", ")}`);
+}
+// value as shown in a tooltip: ":" instead of 0 when not available, then the flag codes
+function flagValue(value, flags = []) {
+	const codes = flags.filter((f) => f !== ":");
+	const text = flags.includes(":") ? ":" : value;
+	return codes.length ? `${text} (${codes.join(", ")})` : text;
+}
+// footnote under a tooltip explaining every flag shown in it
+function flagFootnoteHtml(lists, width) {
+	const notes = flagFootnotes([...new Set(lists.flatMap((list) => list || []))]);
+	if (!notes.length) return "";
+	return `<div style="width:${width}px;white-space:normal;font-size:.75rem;border-top:1px solid #ccc;margin-top:3px">${notes.map((t) => `<div>${t}</div>`).join("")}</div>`;
+}
+function flagsAriaText(flags) {
+	return flagFootnotes(flags).map((text) => ", " + text).join("");
+}
+  function tooltipContent(title, values, materials, colors, flags = []) {
 	var tblWidth = 400;
 	var html = `<table style="white-space:nowrap;box-sizing: border-box;width:${tblWidth}px">
 	  <tr> <td> <span style="font-size: 12px; font-weight: bolder;"> ${title}</span>
@@ -600,6 +623,7 @@ function tooltipSetPosition(e) {
 	for (let i = 0; i < values.length; i++) {
 	  var color = colors[i];
 	  var value = values[i];
+	  value = flagValue(value, flags[i]);
 	  var material = materials[i];
 	  html += `<tr><td>
 	  <svg width="10" height="10" style=" vertical-align: baseline;">
@@ -609,12 +633,14 @@ function tooltipSetPosition(e) {
 	}
   
 	html += `</table>`;
+
+	html += flagFootnoteHtml(flags, tblWidth);
   
 	return html;
   }
-  function showTooltipFlow(e, value, material, source, target, color) { 
+  function showTooltipFlow(e, value, material, source, target, color, flags) { 
 	var tooltip = document.getElementById("tooltip");
-	var innerHTML = tooltipContent(`${source} → ${target}`, [value], [material], [color]);
+	var innerHTML = tooltipContent(`${source} → ${target}`, [value], [material], [color], [flags]);
 	tooltip.innerHTML = innerHTML;
 	tooltip.style.display = "block";
 	tooltip.style.border = "1px solid " + color;
@@ -632,10 +658,10 @@ function tooltipSetPosition(e) {
 	}
   }
 
-  function showTooltipNode(e, values, materials, name) {
+  function showTooltipNode(e, values, materials, name, flags) {
 	var tooltip = document.getElementById("tooltip");
 	var colors = "rgb(30, 105, 105)"
-	var innerHTML = tooltipContent(name, values, materials, colors);
+	var innerHTML = tooltipContent(name, values, materials, colors, [flags]);
 	tooltip.innerHTML = innerHTML;
 	tooltip.style.display = "block";
 	tooltip.style.border = "1px solid rgb(30, 105, 105)";
